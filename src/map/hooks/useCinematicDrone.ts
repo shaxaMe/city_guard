@@ -186,7 +186,7 @@ export function useCinematicDrone(map: maplibregl.Map) {
 
     // Detection cooldowns
     const cooldowns = new Map<string, number>()
-    const activeDetMarkers = new Map<string, maplibregl.Marker>()
+    const activeDetEls = new Map<string, { el: HTMLElement; rm: () => void }>()
 
     // ── Drone marker ────────────────────────────────────────────────────────────
     const droneEl = cinematicDroneEl()
@@ -214,11 +214,14 @@ export function useCinematicDrone(map: maplibregl.Map) {
     map.on('style.load', setupLayers)
 
     // ── Zoom scaling ────────────────────────────────────────────────────────────
+    // Use CSS `scale` property (separate from MapLibre's `transform`) to avoid
+    // overwriting MapLibre's translate(X,Y) positioning transform
+    const droneSvgEl = droneEl.querySelector('svg') as SVGElement | null
     function onZoom() {
       const scale = Math.max(0.4, Math.min(2.4, Math.pow(2, (map.getZoom() - 11) * 0.65)))
-      droneEl.style.transform = `scale(${scale})`
+      droneEl.style.scale = String(scale)
     }
-    droneEl.style.transformOrigin = 'center center'
+    if (droneSvgEl) (droneSvgEl as HTMLElement).style.transformOrigin = 'center center'
     onZoom()
     map.on('zoom', onZoom)
 
@@ -267,6 +270,7 @@ export function useCinematicDrone(map: maplibregl.Map) {
       }
 
       droneMarker.setLngLat([lon, lat])
+      if (droneSvgEl) (droneSvgEl as HTMLElement).style.transform = `rotate(${hdg}deg)`
 
       // Cone update throttled to ~15fps
       if (ts - lastConeUpdate > 66) {
@@ -285,7 +289,7 @@ export function useCinematicDrone(map: maplibregl.Map) {
           center: [lon, lat],
           zoom: 14,
           pitch: 50,
-          bearing: hdg - 10,
+          bearing: 0,
           duration: 250,
         })
       }
@@ -297,13 +301,25 @@ export function useCinematicDrone(map: maplibregl.Map) {
           const d = Math.hypot(zone.lon - lon, zone.lat - lat)
           if (d < TRIGGER_RANGE) {
             const last = cooldowns.get(zone.id) ?? 0
-            if (now - last > COOLDOWN_MS && !activeDetMarkers.has(zone.id)) {
+            if (now - last > COOLDOWN_MS && !activeDetEls.has(zone.id)) {
               cooldowns.set(zone.id, now)
               const el = createDetectionEl(zone)
-              const m = new maplibregl.Marker({ element: el, anchor: 'bottom-left', offset: [8, -8] })
-                .setLngLat([zone.lon, zone.lat])
-                .addTo(map)
-              activeDetMarkers.set(zone.id, m)
+              el.style.position = 'fixed'
+              el.style.zIndex = '45'
+              el.style.pointerEvents = 'none'
+              document.body.appendChild(el)
+
+              function updatePos() {
+                const pt = map.project([zone.lon, zone.lat])
+                el.style.left = `${pt.x + 10}px`
+                el.style.top = `${Math.max(70, pt.y + 10)}px`
+              }
+              updatePos()
+              map.on('move', updatePos)
+              map.on('zoom', updatePos)
+
+              const rm = () => { map.off('move', updatePos); map.off('zoom', updatePos) }
+              activeDetEls.set(zone.id, { el, rm })
 
               setTimeout(() => {
                 el.animate(
@@ -311,8 +327,9 @@ export function useCinematicDrone(map: maplibregl.Map) {
                    { opacity: '0', transform: 'scale(0.85)' }],
                   { duration: 300, fill: 'forwards' }
                 ).onfinish = () => {
-                  m.remove()
-                  activeDetMarkers.delete(zone.id)
+                  el.remove()
+                  rm()
+                  activeDetEls.delete(zone.id)
                 }
               }, DISPLAY_MS)
             }
@@ -334,8 +351,8 @@ export function useCinematicDrone(map: maplibregl.Map) {
       map.off('touchstart', markInteract)
       map.off('wheel',      markInteract)
       droneMarker.remove()
-      for (const m of activeDetMarkers.values()) m.remove()
-      activeDetMarkers.clear()
+      for (const { el, rm } of activeDetEls.values()) { el.remove(); rm() }
+      activeDetEls.clear()
       if (map.getLayer('cinema-cone-fill')) map.removeLayer('cinema-cone-fill')
       if (map.getLayer('cinema-cone-line')) map.removeLayer('cinema-cone-line')
       if (map.getSource('cinema-cone'))    map.removeSource('cinema-cone')

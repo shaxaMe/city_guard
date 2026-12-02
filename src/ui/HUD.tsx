@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { useAppStore } from '../store/useAppStore'
 import { HeaderBar } from './panels/HeaderBar'
 import { SidebarLeft } from './panels/SidebarLeft'
@@ -23,6 +24,22 @@ function LiveHUD() {
   )
 }
 
+function ScenarioPanels() {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setVisible(true), 1800)
+    return () => clearTimeout(t)
+  }, [])
+  if (!visible) return null
+  return (
+    <>
+      <ScenarioPanel />
+      <ScenarioNavBar />
+      <SituationalOverlay />
+    </>
+  )
+}
+
 export function HUD() {
   useScenarioAutoAdvance()
   const scenarioMode = useAppStore((s) => s.scenarioMode)
@@ -31,15 +48,7 @@ export function HUD() {
     <>
       <HeaderBar />
       <MapControls />
-      {scenarioMode ? (
-        <>
-          <ScenarioPanel />
-          <ScenarioNavBar />
-          <SituationalOverlay />
-        </>
-      ) : (
-        <LiveHUD />
-      )}
+      {scenarioMode ? <ScenarioPanels /> : <LiveHUD />}
     </>
   )
 }

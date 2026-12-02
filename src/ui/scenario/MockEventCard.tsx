@@ -63,10 +63,6 @@ export function MockEventCard({ card }: Props) {
             0% { top: 0; }
             100% { top: 100%; }
           }
-          @keyframes liveBlink {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0; }
-          }
         `}</style>
 
         {/* Grid overlay */}
@@ -78,29 +74,6 @@ export function MockEventCard({ card }: Props) {
             backgroundSize: '20px 20px',
           }}
         />
-
-        {/* LIVE badge */}
-        <div
-          style={{
-            position: 'absolute',
-            top: '6px',
-            left: '8px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '4px',
-          }}
-        >
-          <div
-            style={{
-              width: '6px',
-              height: '6px',
-              borderRadius: '50%',
-              background: '#ff3366',
-              animation: 'liveBlink 1s ease-in-out infinite',
-            }}
-          />
-          <span style={{ color: '#ff3366', fontSize: '9px', fontWeight: 700, letterSpacing: '0.1em' }}>LIVE</span>
-        </div>
 
         {/* Coordinates */}
         <div

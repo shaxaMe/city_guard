@@ -151,7 +151,8 @@ export function ScenarioPanel() {
       </AnimatePresence>
 
       {/* Event card */}
-      {config.eventCardMock && (
+      {
+      config.eventCardMock && (
         <AnimatePresence mode="wait">
           <motion.div
             key={currentScenarioId + '-card'}

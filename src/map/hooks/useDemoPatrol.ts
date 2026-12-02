@@ -20,6 +20,7 @@ interface PatrolAgent {
   wpIdx: number
   lon: number
   lat: number
+  heading: number
   status: DroneStatus
   marker: maplibregl.Marker | null
 }
@@ -54,7 +55,7 @@ function getDroneScale(zoom: number): number {
 }
 
 // Speed in degrees per millisecond (was 0.0011 / 120ms)
-const SPEED_DEG_PER_MS = 0.0011 / 120
+const SPEED_DEG_PER_MS = 0.0011 / 840
 
 export function useDemoPatrol(map: maplibregl.Map) {
   const scenarioMode = useAppStore((s) => s.scenarioMode)
@@ -62,7 +63,7 @@ export function useDemoPatrol(map: maplibregl.Map) {
   useEffect(() => {
     if (!scenarioMode) return
 
-    const scale0 = getDroneScale(map.getZoom())
+    let currentScale = getDroneScale(map.getZoom())
 
     // Create all agents
     const agents: PatrolAgent[] = []
@@ -74,22 +75,31 @@ export function useDemoPatrol(map: maplibregl.Map) {
         const wps = makeWaypoints(cLon, cLat, idx)
         const startWp = idx % wps.length
 
+        const nextWp = wps[(startWp + 1) % wps.length]
+        const initHdg = Math.atan2(nextWp[0] - wps[startWp][0], nextWp[1] - wps[startWp][1]) * 180 / Math.PI
+
         const agent: PatrolAgent = {
           id: `demo-patrol-${idx}`,
           waypoints: wps,
           wpIdx: startWp,
           lon: wps[startWp][0],
           lat: wps[startWp][1],
+          heading: initHdg,
           status: zoneStatus(idx),
           marker: null,
         }
 
-        // Wrapper div — class + transform lives here, innerHTML never reset
+        // Wrapper div — MapLibre controls `transform` for positioning;
+        // we use the separate CSS `scale` property to avoid overwriting it
         const el = document.createElement('div')
         el.classList.add('demo-patrol-drone')
-        el.style.transformOrigin = 'center center'
-        el.style.transform = `scale(${scale0})`
+        el.style.scale = String(currentScale)
         el.innerHTML = droneIconSVG(agent.status)
+        const svgEl = el.querySelector('svg') as SVGElement | null
+        if (svgEl) {
+          ;(svgEl as HTMLElement).style.transformOrigin = 'center center'
+          ;(svgEl as HTMLElement).style.transform = `rotate(${initHdg}deg)`
+        }
 
         agent.marker = new maplibregl.Marker({ element: el, anchor: 'center' })
           .setLngLat([agent.lon, agent.lat])
@@ -121,8 +131,11 @@ export function useDemoPatrol(map: maplibregl.Map) {
           const frac = step / dist
           agent.lon += dLon * frac
           agent.lat += dLat * frac
+          agent.heading = Math.atan2(dLon, dLat) * 180 / Math.PI
         }
         agent.marker?.setLngLat([agent.lon, agent.lat])
+        const svg = agent.marker?.getElement().querySelector('svg') as SVGElement | null
+        if (svg) (svg as HTMLElement).style.transform = `rotate(${agent.heading}deg)`
       }
 
       rafId = requestAnimationFrame(tick)
@@ -130,12 +143,12 @@ export function useDemoPatrol(map: maplibregl.Map) {
 
     rafId = requestAnimationFrame(tick)
 
-    // Zoom scaling — only updates transform on wrapper divs
+    // Zoom scaling — uses CSS `scale` property (separate from MapLibre's `transform`)
     function onZoom() {
-      const scale = getDroneScale(map.getZoom())
+      currentScale = getDroneScale(map.getZoom())
       for (const agent of agents) {
         if (agent.marker) {
-          agent.marker.getElement().style.transform = `scale(${scale})`
+          agent.marker.getElement().style.scale = String(currentScale)
         }
       }
     }

@@ -43,14 +43,7 @@ export const SCENARIO_CONFIGS: Record<ScenarioId, ScenarioConfig> = {
       'AI анализирует изображение и отмечает признаки потенциальных происшествий.',
       'Оператор проверяет сигнал и передаёт информацию уполномоченным службам.',
     ],
-    eventCardMock: {
-      type: 'AI-сигнал',
-      severity: 'medium',
-      location: 'Зона мониторинга',
-      confidence: 87,
-      description: 'Система зафиксировала потенциальное событие. Ожидается проверка оператором.',
-      statusLabel: 'Предварительный сигнал',
-    },
+    eventCardMock:null,
   },
 
   scenario_conflict: {
@@ -68,15 +61,7 @@ export const SCENARIO_CONFIGS: Record<ScenarioId, ScenarioConfig> = {
       'Подтверждённая информация передаётся ближайшему подразделению.',
       'БПЛА продолжает обеспечивать общий обзор до прибытия наземной группы.',
     ],
-    eventCardMock: {
-      type: 'Возможный конфликт',
-      severity: 'high',
-      location: 'Самарканд, площадь Регистан',
-      confidence: 91,
-      description: 'Признаки группового конфликта. Задействовано approx. 5–8 человек.',
-      statusLabel: 'Проверка оператором',
-      unitsSent: 'Патруль СП-12',
-    },
+    eventCardMock:null,
   },
 
   scenario_missing: {
@@ -94,15 +79,7 @@ export const SCENARIO_CONFIGS: Record<ScenarioId, ScenarioConfig> = {
       'Оператор увеличивает изображение и вручную оценивает ситуацию.',
       'Координаты и ориентир передаются уполномоченным сотрудникам для проверки.',
     ],
-    eventCardMock: {
-      type: 'Визуальный ориентир',
-      severity: 'medium',
-      location: 'Ташкент, Парк Тельмана',
-      confidence: 78,
-      description: 'Обнаружен визуальный ориентир — возможное присутствие человека в указанном районе.',
-      statusLabel: 'Требуется проверка',
-      unitsSent: 'Поисковая группа ПГ-3',
-    },
+    eventCardMock: null,
   },
 
   scenario_vip: {
@@ -120,15 +97,7 @@ export const SCENARIO_CONFIGS: Record<ScenarioId, ScenarioConfig> = {
       'Видеопоток поступает в ситуационный центр в режиме реального времени.',
       'Ответственные службы оперативно обмениваются информацией и координируют действия.',
     ],
-    eventCardMock: {
-      type: 'VIP-мероприятие',
-      severity: 'medium',
-      location: 'Ташкент, Дворец форумов',
-      confidence: 100,
-      description: 'Плановый мониторинг официального мероприятия. Зоны согласованы. Нарушений не выявлено.',
-      statusLabel: 'Активный мониторинг',
-      unitsSent: 'Охрана ВО-7',
-    },
+    eventCardMock: null,
   },
 
   scenario_detention: {
@@ -147,15 +116,7 @@ export const SCENARIO_CONFIGS: Record<ScenarioId, ScenarioConfig> = {
       'Непосредственное задержание проводят уполномоченные сотрудники.',
       'Видеоматериалы сохраняются для последующего анализа и документирования.',
     ],
-    eventCardMock: {
-      type: 'Оперативное мероприятие',
-      severity: 'critical',
-      location: "Фергана, ул. Навои",
-      confidence: 95,
-      description: 'Воздушная координация операции. Наземные подразделения в готовности.',
-      statusLabel: 'Операция активна',
-      unitsSent: 'ОМ-4, ОМ-6, ОМ-9',
-    },
+    eventCardMock: null,
   },
 
   conclusion: {

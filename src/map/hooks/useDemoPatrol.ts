@@ -51,7 +51,7 @@ function makeWaypoints(cLon: number, cLat: number, idx: number): Pt[] {
 }
 
 function getDroneScale(zoom: number): number {
-  return Math.max(0.3, Math.min(2.2, Math.pow(2, (zoom - 11) * 0.65)))
+  return Math.max(0.2, Math.min(0.9, Math.pow(2, (zoom - 11) * 0.65)))
 }
 
 // Speed in degrees per millisecond (was 0.0011 / 120ms)
@@ -89,17 +89,20 @@ export function useDemoPatrol(map: maplibregl.Map) {
           marker: null,
         }
 
-        // Wrapper div — MapLibre controls `transform` for positioning;
-        // we use the separate CSS `scale` property to avoid overwriting it
+        // Wrapper div — MapLibre controls `transform` for positioning — do NOT scale this
         const el = document.createElement('div')
         el.classList.add('demo-patrol-drone')
-        el.style.scale = String(currentScale)
-        el.innerHTML = droneIconSVG(agent.status)
-        const svgEl = el.querySelector('svg') as SVGElement | null
+        el.style.cssText = 'position:relative;width:26px;height:26px;'
+        // Inner element for zoom scaling — isolated from MapLibre's positioning transform
+        const inner = document.createElement('div')
+        inner.style.cssText = `position:absolute;inset:0;transform-origin:center center;transform:scale(${currentScale});`
+        inner.innerHTML = droneIconSVG(agent.status)
+        const svgEl = inner.querySelector('svg') as SVGElement | null
         if (svgEl) {
-          ;(svgEl as HTMLElement).style.transformOrigin = 'center center'
-          ;(svgEl as HTMLElement).style.transform = `rotate(${initHdg}deg)`
+          svgEl.style.transformOrigin = 'center center'
+          svgEl.style.transform = `rotate(${initHdg}deg)`
         }
+        el.appendChild(inner)
 
         agent.marker = new maplibregl.Marker({ element: el, anchor: 'center' })
           .setLngLat([agent.lon, agent.lat])
@@ -134,8 +137,8 @@ export function useDemoPatrol(map: maplibregl.Map) {
           agent.heading = Math.atan2(dLon, dLat) * 180 / Math.PI
         }
         agent.marker?.setLngLat([agent.lon, agent.lat])
-        const svg = agent.marker?.getElement().querySelector('svg') as SVGElement | null
-        if (svg) (svg as HTMLElement).style.transform = `rotate(${agent.heading}deg)`
+        const svg = agent.marker?.getElement().querySelector('svg')
+        if (svg) svg.style.transform = `rotate(${agent.heading}deg)`
       }
 
       rafId = requestAnimationFrame(tick)
@@ -143,12 +146,13 @@ export function useDemoPatrol(map: maplibregl.Map) {
 
     rafId = requestAnimationFrame(tick)
 
-    // Zoom scaling — uses CSS `scale` property (separate from MapLibre's `transform`)
+    // Zoom scaling — applied to inner div, not wrapper (wrapper is owned by MapLibre)
     function onZoom() {
       currentScale = getDroneScale(map.getZoom())
       for (const agent of agents) {
         if (agent.marker) {
-          agent.marker.getElement().style.scale = String(currentScale)
+          const inner = agent.marker.getElement().querySelector('div') as HTMLElement | null
+          if (inner) inner.style.transform = `scale(${currentScale})`
         }
       }
     }

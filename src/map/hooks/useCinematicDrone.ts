@@ -34,8 +34,14 @@ const DETECTIONS: DetZone[] = [
 const TRIGGER_RANGE = 0.007   // degrees – detection proximity threshold
 const DISPLAY_MS   = 7500     // ms detection popup stays visible
 const COOLDOWN_MS  = 20000    // ms before same zone can re-trigger
-const STEP         = 0.00028  // degrees per tick (smooth at zoom 13-14)
+const STEP         = 0.00012  // degrees per tick — slowed for readability
 const INTERVAL_MS  = 100
+
+// VIP scenario — tight circular orbit over the designated secure perimeter
+// Center matches scenario_vip overlayLon / overlayLat in scenarios.ts
+const VIP_CENTER: [number, number] = [69.240, 41.299]
+const VIP_ORBIT_RADIUS   = 0.0040        // ~440 m radius
+const VIP_ANGULAR_SPEED  = (2 * Math.PI) / 22000  // one full orbit per 22 s
 
 // ── Color / icon helpers ───────────────────────────────────────────────────────
 function typeColor(t: DetZone['type']) {
@@ -104,9 +110,13 @@ function createDetectionEl(zone: DetZone): HTMLElement {
 }
 
 // ── Drone icon (special cinematic version) ─────────────────────────────────────
-function cinematicDroneEl(): HTMLElement {
+function cinematicDroneEl(): { el: HTMLElement; scanRing: HTMLElement } {
   const wrapper = document.createElement('div')
-  wrapper.style.cssText = `position:relative;width:48px;height:48px;display:flex;align-items:center;justify-content:center;`
+  wrapper.style.cssText = `position:fixed;width:48px;height:48px;pointer-events:none;z-index:50;`
+
+  const inner = document.createElement('div')
+  inner.style.cssText = `position:absolute;inset:0;display:flex;align-items:center;justify-content:center;transform-origin:center center;`
+  wrapper.appendChild(inner)
 
   // Two pulsing rings with staggered timing
   for (const delay of [0, 900]) {
@@ -116,6 +126,7 @@ function cinematicDroneEl(): HTMLElement {
       border:1.5px solid rgba(0,212,255,0.55);
       border-radius:50%;
       width:44px;height:44px;
+      top:2px;left:2px;
       pointer-events:none;
     `
     ring.animate(
@@ -123,8 +134,46 @@ function cinematicDroneEl(): HTMLElement {
        { opacity: '0',    transform: 'scale(1.9)' }],
       { duration: 1800, iterations: Infinity, easing: 'ease-out', delay }
     )
-    wrapper.appendChild(ring)
+    inner.appendChild(ring)
   }
+
+  // ── VIP scan ring — hidden by default, shown in scenario_vip ─────────────────
+  // Container sized 72px, centered over the 48px inner (offset -12px each side)
+  const scanRing = document.createElement('div')
+  scanRing.style.cssText = `position:absolute;width:72px;height:72px;top:-12px;left:-12px;pointer-events:none;display:none;`
+
+  // Static dashed shield circle
+  const shieldCircle = document.createElement('div')
+  shieldCircle.style.cssText = `position:absolute;inset:0;border-radius:50%;border:1.5px dashed rgba(0,180,255,0.35);`
+  scanRing.appendChild(shieldCircle)
+
+  // Rotating bright arc — creates the "scanning" sweep effect
+  const scanArc = document.createElement('div')
+  scanArc.style.cssText = `
+    position:absolute;inset:0;border-radius:50%;
+    border:2px solid transparent;
+    border-top-color:rgba(0,220,255,0.95);
+    border-right-color:rgba(0,200,255,0.45);
+  `
+  scanArc.animate(
+    [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }],
+    { duration: 2800, iterations: Infinity, easing: 'linear' }
+  )
+  scanRing.appendChild(scanArc)
+
+  // Bright dot at the arc's leading edge
+  const dot = document.createElement('div')
+  dot.style.cssText = `
+    position:absolute;
+    width:6px;height:6px;
+    background:#00ddff;border-radius:50%;
+    top:-3px;left:calc(50% - 3px);
+    box-shadow:0 0 8px #00aaff,0 0 16px rgba(0,170,255,0.6);
+  `
+  scanArc.appendChild(dot)
+  scanRing.appendChild(scanArc)
+
+  inner.appendChild(scanRing)
 
   const svg = document.createElement('div')
   svg.innerHTML = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"
@@ -140,8 +189,8 @@ function cinematicDroneEl(): HTMLElement {
     <rect x="14.5" y="14.5" width="9" height="9" rx="2" fill="#00aadd" stroke="#00eeff" stroke-width="1.3"/>
     <circle cx="19" cy="19" r="2.2" fill="#ffffff"/>
   </svg>`
-  wrapper.appendChild(svg.firstElementChild as HTMLElement)
-  return wrapper
+  inner.appendChild(svg.firstElementChild as HTMLElement)
+  return { el: wrapper, scanRing }
 }
 
 // ── Scanning cone geometry ─────────────────────────────────────────────────────
@@ -170,58 +219,95 @@ function bearing(from: [number, number], to: [number, number]): number {
 
 // ── Main hook ──────────────────────────────────────────────────────────────────
 export function useCinematicDrone(map: maplibregl.Map) {
-  const scenarioMode    = useAppStore(s => s.scenarioMode)
-  const cinematicFollow = useAppStore(s => s.cinematicFollow)
-  // Use ref so the interval closure always reads the latest value
-  const followRef = useRef(cinematicFollow)
-  useEffect(() => { followRef.current = cinematicFollow }, [cinematicFollow])
+  const scenarioMode      = useAppStore(s => s.scenarioMode)
+  const cinematicFollow   = useAppStore(s => s.cinematicFollow)
+  const currentScenarioId = useAppStore(s => s.currentScenarioId)
+  // Refs so rAF closures always read the latest values without re-creating the effect
+  const followRef     = useRef(cinematicFollow)
+  const scenarioIdRef = useRef(currentScenarioId)
+  const scanRingRef   = useRef<HTMLElement | null>(null)
+  useEffect(() => { followRef.current     = cinematicFollow   }, [cinematicFollow])
+  useEffect(() => { scenarioIdRef.current = currentScenarioId }, [currentScenarioId])
 
   useEffect(() => {
     if (!scenarioMode) return
 
-    // State
+    // State — normal route
     let lon = ROUTE[0][0], lat = ROUTE[0][1]
     let wpIdx = 1
     let hdg   = bearing(ROUTE[0], ROUTE[1])
+    // State — VIP circular orbit
+    let vipAngle = 0
 
     // Detection cooldowns
     const cooldowns = new Map<string, number>()
     const activeDetEls = new Map<string, { el: HTMLElement; rm: () => void }>()
 
-    // ── Drone marker ────────────────────────────────────────────────────────────
-    const droneEl = cinematicDroneEl()
-    const droneMarker = new maplibregl.Marker({ element: droneEl, anchor: 'center' })
-      .setLngLat([lon, lat])
-      .addTo(map)
+    // ── Drone overlay — position:fixed + map.project() avoids MapLibre transform issues ──
+    const { el: droneEl, scanRing } = cinematicDroneEl()
+    scanRingRef.current = scanRing
+    document.body.appendChild(droneEl)
+
+    function updateDronePos() {
+      const pt = map.project([lon, lat])
+      droneEl.style.left = `${pt.x - 24}px`
+      droneEl.style.top  = `${pt.y - 24}px`
+    }
+    updateDronePos()
+    map.on('move', updateDronePos)
 
     // ── Cone GeoJSON source/layers ──────────────────────────────────────────────
     function setupLayers() {
-      if (map.getSource('cinema-cone')) return
-      map.addSource('cinema-cone', {
-        type: 'geojson',
-        data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: conePoly(lon, lat, hdg) } }
-      })
-      map.addLayer({
-        id: 'cinema-cone-fill', type: 'fill', source: 'cinema-cone',
-        paint: { 'fill-color': '#ff2244', 'fill-opacity': 0.18 }
-      })
-      map.addLayer({
-        id: 'cinema-cone-line', type: 'line', source: 'cinema-cone',
-        paint: { 'line-color': '#ff2244', 'line-opacity': 0.85, 'line-width': 1.6, 'line-dasharray': [5, 3] }
-      })
+      // Scan cone
+      if (!map.getSource('cinema-cone')) {
+        map.addSource('cinema-cone', {
+          type: 'geojson',
+          data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: conePoly(lon, lat, hdg) } }
+        })
+        map.addLayer({
+          id: 'cinema-cone-fill', type: 'fill', source: 'cinema-cone',
+          paint: { 'fill-color': '#ff2244', 'fill-opacity': 0.18 }
+        })
+        map.addLayer({
+          id: 'cinema-cone-line', type: 'line', source: 'cinema-cone',
+          paint: { 'line-color': '#ff2244', 'line-opacity': 0.85, 'line-width': 1.6, 'line-dasharray': [5, 3] }
+        })
+      }
+
+      // VIP orbit path — blue ring exactly matching the drone's circular route
+      if (!map.getSource('vip-orbit')) {
+        const rLon = VIP_ORBIT_RADIUS / Math.cos(VIP_CENTER[1] * Math.PI / 180)
+        const pts: [number, number][] = Array.from({ length: 65 }, (_, i) => {
+          const a = (i / 64) * 2 * Math.PI
+          return [VIP_CENTER[0] + rLon * Math.cos(a), VIP_CENTER[1] + VIP_ORBIT_RADIUS * Math.sin(a)]
+        })
+        const vis = scenarioIdRef.current === 'scenario_vip' ? 'visible' : 'none'
+        map.addSource('vip-orbit', {
+          type: 'geojson',
+          data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [pts] } }
+        })
+        map.addLayer({
+          id: 'vip-orbit-fill', type: 'fill', source: 'vip-orbit',
+          layout: { visibility: vis },
+          paint: { 'fill-color': '#0088ff', 'fill-opacity': 0.07 }
+        })
+        map.addLayer({
+          id: 'vip-orbit-line', type: 'line', source: 'vip-orbit',
+          layout: { visibility: vis },
+          paint: { 'line-color': '#00aaff', 'line-opacity': 0.8, 'line-width': 1.8, 'line-dasharray': [8, 4] }
+        })
+      }
     }
     if (map.isStyleLoaded()) setupLayers()
     map.on('style.load', setupLayers)
 
-    // ── Zoom scaling ────────────────────────────────────────────────────────────
-    // Use CSS `scale` property (separate from MapLibre's `transform`) to avoid
-    // overwriting MapLibre's translate(X,Y) positioning transform
+    // ── Zoom scaling — applied to inner div only ──────────────────────────────────
+    const droneInnerEl = droneEl.querySelector('div') as HTMLElement | null
     const droneSvgEl = droneEl.querySelector('svg') as SVGElement | null
     function onZoom() {
-      const scale = Math.max(0.4, Math.min(2.4, Math.pow(2, (map.getZoom() - 11) * 0.65)))
-      droneEl.style.scale = String(scale)
+      const scale = Math.max(0.25, Math.min(1.2, Math.pow(2, (map.getZoom() - 11) * 0.65)))
+      if (droneInnerEl) droneInnerEl.style.transform = `scale(${scale})`
     }
-    if (droneSvgEl) (droneSvgEl as HTMLElement).style.transformOrigin = 'center center'
     onZoom()
     map.on('zoom', onZoom)
 
@@ -254,23 +340,37 @@ export function useCinematicDrone(map: maplibregl.Map) {
       lastTs = ts
       const step = SPEED_DEG_PER_MS * dt
 
-      const target = ROUTE[wpIdx]
-      const dLon = target[0] - lon
-      const dLat = target[1] - lat
-      const dist = Math.hypot(dLon, dLat)
-
-      if (dist < step * 0.6) {
-        wpIdx = (wpIdx + 1) % ROUTE.length
-        lon = target[0]; lat = target[1]
+      if (scenarioIdRef.current === 'scenario_vip') {
+        // Circular orbit over the VIP secure perimeter
+        vipAngle += VIP_ANGULAR_SPEED * dt
+        const rLat = VIP_ORBIT_RADIUS
+        const rLon = VIP_ORBIT_RADIUS / Math.cos(VIP_CENTER[1] * Math.PI / 180)
+        lon = VIP_CENTER[0] + rLon * Math.cos(vipAngle)
+        lat = VIP_CENTER[1] + rLat * Math.sin(vipAngle)
+        // Tangent heading: bearing toward the next point on the circle
+        const nLon = VIP_CENTER[0] + rLon * Math.cos(vipAngle + 0.08)
+        const nLat = VIP_CENTER[1] + rLat * Math.sin(vipAngle + 0.08)
+        hdg = bearing([lon, lat], [nLon, nLat])
       } else {
-        const frac = step / dist
-        lon += dLon * frac
-        lat += dLat * frac
-        hdg = bearing([lon, lat], ROUTE[wpIdx])
+        // Normal waypoint patrol along the full city route
+        const target = ROUTE[wpIdx]
+        const dLon = target[0] - lon
+        const dLat = target[1] - lat
+        const dist = Math.hypot(dLon, dLat)
+
+        if (dist < step * 0.6) {
+          wpIdx = (wpIdx + 1) % ROUTE.length
+          lon = target[0]; lat = target[1]
+        } else {
+          const frac = step / dist
+          lon += dLon * frac
+          lat += dLat * frac
+          hdg = bearing([lon, lat], ROUTE[wpIdx])
+        }
       }
 
-      droneMarker.setLngLat([lon, lat])
-      if (droneSvgEl) (droneSvgEl as HTMLElement).style.transform = `rotate(${hdg}deg)`
+      updateDronePos()
+      if (droneSvgEl) (droneSvgEl as SVGElement & { style: CSSStyleDeclaration }).style.transform = `rotate(${hdg}deg)`
 
       // Cone update throttled to ~15fps
       if (ts - lastConeUpdate > 66) {
@@ -347,18 +447,33 @@ export function useCinematicDrone(map: maplibregl.Map) {
       clearTimeout(interactTimer)
       map.off('style.load', setupLayers)
       map.off('zoom',       onZoom)
+      map.off('move',       updateDronePos)
       map.off('mousedown',  markInteract)
       map.off('touchstart', markInteract)
       map.off('wheel',      markInteract)
-      droneMarker.remove()
+      droneEl.remove()
+      scanRingRef.current = null
       for (const { el, rm } of activeDetEls.values()) { el.remove(); rm() }
       activeDetEls.clear()
       if (map.getLayer('cinema-cone-fill')) map.removeLayer('cinema-cone-fill')
       if (map.getLayer('cinema-cone-line')) map.removeLayer('cinema-cone-line')
       if (map.getSource('cinema-cone'))    map.removeSource('cinema-cone')
+      if (map.getLayer('vip-orbit-fill'))  map.removeLayer('vip-orbit-fill')
+      if (map.getLayer('vip-orbit-line'))  map.removeLayer('vip-orbit-line')
+      if (map.getSource('vip-orbit'))      map.removeSource('vip-orbit')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, scenarioMode])
+
+  // Show blue scan ring + orbit path ring only during scenario_vip
+  useEffect(() => {
+    if (scanRingRef.current) {
+      scanRingRef.current.style.display = currentScenarioId === 'scenario_vip' ? 'block' : 'none'
+    }
+    const vis = currentScenarioId === 'scenario_vip' ? 'visible' : 'none'
+    if (map.getLayer('vip-orbit-fill')) map.setLayoutProperty('vip-orbit-fill', 'visibility', vis)
+    if (map.getLayer('vip-orbit-line')) map.setLayoutProperty('vip-orbit-line', 'visibility', vis)
+  }, [currentScenarioId, map])
 
   // When follow is turned off reset to free-cam pitch
   useEffect(() => {
